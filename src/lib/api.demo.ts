@@ -1,10 +1,11 @@
 /*
   In-memory implementation of the same API, used for the public demo and
-  for local development before Supabase is connected. It mimics the
+  for local development before Firebase is connected. It mimics the
   database triggers (bill numbering, invoice status, notifications) so the
   demo behaves like the real thing. Nothing here is persisted.
 */
-import type { Api, NewAmenity, NewComplaint, NewGuard, NewInquiry, NewLease, NewMaintenance, NewPayment, NewUnit, NewUtility } from "./api.live";
+import type { Api } from "./api.firebase";
+import type { NewAmenity, NewComplaint, NewGuard, NewInquiry, NewLease, NewMaintenance, NewPayment, NewUnit, NewUtility } from "./api.types";
 import { addDays, firstOfMonth, today } from "./format";
 import type {
   AdvanceEntry, AdvanceType, Amenity, AppNotification, Booking, BookingStatus, Building, Complaint,
@@ -232,8 +233,10 @@ const tenantOf = (leaseId: string | null) => leases.find((l) => l.id === leaseId
 export const demoApi: Api = {
   async currentProfile() { return delay(me); },
   async signIn() { throw new Error("Demo mode: use the demo buttons"); },
-  async signUp() { throw new Error("Demo mode: connect Supabase to create accounts"); return { needsConfirmation: false }; },
+  async signUp() { throw new Error("Demo mode: connect Firebase to create accounts"); return { needsConfirmation: false }; },
   async signOut() { me = null; },
+  async checkLink() { return delay({ linked: 0, needsVerification: false }); },
+  async resendVerification() { await delay(null); },
 
   async leases() {
     const ids = myLeaseIds();

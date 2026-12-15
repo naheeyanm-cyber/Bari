@@ -5,7 +5,7 @@ import { Button, ErrorNote, Field, Input, cx } from "../components/ui";
 import { api } from "../lib/api";
 import { addDays, firstOfMonth } from "../lib/format";
 import { useSession } from "../lib/session";
-import { demoAllowed, isConfigured } from "../lib/supabase";
+import { demoAllowed, isConfigured } from "../lib/firebase";
 import type { Payment, Role } from "../lib/types";
 
 const sample: Payment = {

@@ -1,0 +1,222 @@
+rules_version = '2';
+
+// Bari security rules.
+// Every document carries owner_id (the homeowner) and, where relevant, tenant_id.
+// Owners query with where('owner_id','==',uid); tenants with where('tenant_id','==',uid).
+// Money totals, bill and slip numbers, lease balances, labels and notifications are
+// written only by Cloud Functions (the Admin SDK bypasses these rules).
+
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function me() { return get(/databases/$(db)/documents/users/$(uid())).data; }
+    function isOwnerRole() { return signedIn() && me().role == 'owner'; }
+    function leaseDoc(id) { return get(/databases/$(db)/documents/leases/$(id)).data; }
+    function unitDoc(id) { return get(/databases/$(db)/documents/units/$(id)).data; }
+    function buildingDoc(id) { return get(/databases/$(db)/documents/buildings/$(id)).data; }
+
+    function incoming() { return request.resource.data; }
+    function owns() { return signedIn() && resource.data.owner_id == uid(); }
+    function isTenantOf() { return signedIn() && resource.data.get('tenant_id', null) == uid(); }
+    function createsAsOwner() { return signedIn() && incoming().owner_id == uid(); }
+    function onlyChanged(keys) { return incoming().diff(resource.data).affectedKeys().hasOnly(keys); }
+    function onlyKeys(keys) { return incoming().keys().hasOnly(keys); }
+    function myBuilding(b) { return signedIn() && b in me().get('building_ids', []); }
+
+    // A live lease belonging to the caller, and its owner
+    function myLiveLease(id) {
+      let l = leaseDoc(id);
+      return l.tenant_id == uid() && l.status in ['active', 'notice'];
+    }
+    function ownerOfLease(id) { return leaseDoc(id).owner_id; }
+    function ownsLease(id) { return ownerOfLease(id) == uid(); }
+    function positive(n) { return (n is int || n is float) && n > 0; }
+
+    /* ------------------------------ users ------------------------------ */
+    match /users/{userId} {
+      allow read: if signedIn() && userId == uid();
+      allow create: if signedIn() && userId == uid()
+        && onlyKeys(['full_name', 'phone', 'email', 'role', 'building_ids', 'created_at'])
+        && incoming().role in ['owner', 'tenant']
+        && incoming().email == request.auth.token.email.lower()
+        && incoming().building_ids == [];
+      allow update: if signedIn() && userId == uid() && onlyChanged(['full_name', 'phone']);
+
+      // Android push tokens
+      match /tokens/{token} {
+        allow read, write: if signedIn() && userId == uid();
+      }
+    }
+
+    /* ---------------------------- property ----------------------------- */
+    match /buildings/{id} {
+      allow read: if owns();
+      allow create: if isOwnerRole() && createsAsOwner()
+        && onlyKeys(['owner_id', 'name', 'address', 'area', 'city', 'created_at']);
+      allow update: if owns() && incoming().owner_id == uid();
+      allow delete: if false;
+    }
+
+    match /units/{id} {
+      allow read: if owns() || (signedIn() && resource.data.get('current_tenant_id', null) == uid());
+      allow create: if isOwnerRole() && createsAsOwner()
+        && buildingDoc(incoming().building_id).owner_id == uid()
+        && incoming().current_tenant_id == null
+        && positive(incoming().base_rent);
+      allow update: if owns() && onlyChanged(['label', 'floor', 'bedrooms', 'size_sqft', 'base_rent', 'service_charge', 'is_for_sale', 'asking_price']);
+      allow delete: if false;
+    }
+
+    match /guards/{id} {
+      allow read: if owns() || (myBuilding(resource.data.building_id) && resource.data.is_active == true);
+      allow create: if isOwnerRole() && createsAsOwner() && buildingDoc(incoming().building_id).owner_id == uid();
+      allow update: if owns() && onlyChanged(['full_name', 'phone', 'shift', 'is_active']);
+      allow delete: if false;
+    }
+
+    match /amenities/{id} {
+      allow read: if owns() || (myBuilding(resource.data.building_id) && resource.data.is_active == true);
+      allow create: if isOwnerRole() && createsAsOwner()
+        && buildingDoc(incoming().building_id).owner_id == uid()
+        && incoming().taken == 0;
+      allow update: if owns() && onlyChanged(['name', 'monthly_fee', 'capacity', 'description', 'is_active']);
+      allow delete: if false;
+    }
+
+    /* ------------------------------ leases ----------------------------- */
+    match /leases/{id} {
+      allow read: if owns() || isTenantOf();
+      allow create: if isOwnerRole() && createsAsOwner()
+        && unitDoc(incoming().unit_id).owner_id == uid()
+        && incoming().tenant_id == null
+        && incoming().status == 'active'
+        && incoming().total_billed == 0 && incoming().total_paid == 0
+        && incoming().due_balance == 0 && incoming().advance_balance == 0
+        && positive(incoming().monthly_rent)
+        && incoming().due_day >= 1 && incoming().due_day <= 28;
+      // Balances and tenant linking are maintained by Cloud Functions
+      allow update: if owns() && onlyChanged(['status', 'end_date', 'tenant_name', 'tenant_phone', 'monthly_rent', 'service_charge', 'due_day'])
+        && incoming().status in ['active', 'notice', 'ended'];
+      allow delete: if false;
+    }
+
+    /* ------------------------------- money ----------------------------- */
+    // Rent bills are created only by the generateMonthlyInvoices function
+    match /invoices/{id} {
+      allow read: if owns() || isTenantOf();
+      allow write: if false;
+    }
+
+    // Owner records a payment; a function numbers the slip and updates the bill
+    match /payments/{id} {
+      allow read: if owns() || isTenantOf();
+      allow create: if createsAsOwner() && ownsLease(incoming().lease_id)
+        && onlyKeys(['lease_id', 'invoice_id', 'amount', 'method', 'reference', 'paid_on', 'note', 'owner_id', 'created_at'])
+        && positive(incoming().amount)
+        && incoming().method in ['cash', 'bkash', 'nagad', 'rocket', 'bank', 'card'];
+      allow update, delete: if false;
+    }
+
+    match /advance/{id} {
+      allow read: if owns() || isTenantOf();
+      allow create: if createsAsOwner() && ownsLease(incoming().lease_id)
+        && incoming().tenant_id == leaseDoc(incoming().lease_id).tenant_id
+        && incoming().entry_type in ['deposit', 'deduction', 'refund']
+        && positive(incoming().amount);
+      allow update, delete: if false;
+    }
+
+    match /utilities/{id} {
+      allow read: if owns() || isTenantOf();
+      allow create: if createsAsOwner() && ownsLease(incoming().lease_id)
+        && incoming().tenant_id == leaseDoc(incoming().lease_id).tenant_id
+        && incoming().status == 'unpaid' && incoming().invoice_id == null
+        && incoming().amount is number && incoming().amount >= 0;
+      allow update: if owns() && onlyChanged(['status', 'paid_on']) && incoming().status == 'paid';
+      allow delete: if false;
+    }
+
+    /* ----------------------------- requests ---------------------------- */
+    match /bookings/{id} {
+      allow read: if owns() || isTenantOf();
+      allow create: if signedIn() && incoming().tenant_id == uid()
+        && myLiveLease(incoming().lease_id)
+        && incoming().owner_id == ownerOfLease(incoming().lease_id)
+        && get(/databases/$(db)/documents/amenities/$(incoming().amenity_id)).data.building_id == leaseDoc(incoming().lease_id).building_id
+        && incoming().status == 'requested';
+      allow update: if (owns() && onlyChanged(['status', 'note', 'decided_at', 'end_date'])
+                        && incoming().status in ['approved', 'declined', 'ended'])
+                    || (isTenantOf() && onlyChanged(['status']) && resource.data.status == 'requested' && incoming().status == 'cancelled');
+      allow delete: if false;
+    }
+
+    match /maintenance/{id} {
+      allow read: if owns() || isTenantOf();
+      allow create: if signedIn() && incoming().tenant_id == uid() && incoming().raised_by == uid()
+        && myLiveLease(incoming().lease_id)
+        && incoming().owner_id == ownerOfLease(incoming().lease_id)
+        && incoming().status == 'open'
+        && incoming().priority in ['low', 'normal', 'urgent'];
+      allow update: if owns() && onlyChanged(['status', 'owner_note', 'updated_at'])
+        && incoming().status in ['open', 'in_progress', 'resolved', 'closed'];
+      allow delete: if false;
+    }
+
+    // tenant_vs_tenant and against_guard are filed by tenants, owner_vs_tenant by owners.
+    // A tenant never sees a complaint another tenant filed about them.
+    match /complaints/{id} {
+      allow read: if owns()
+        || (signedIn() && resource.data.filed_by == uid())
+        || (signedIn() && resource.data.kind == 'owner_vs_tenant' && resource.data.get('against_tenant_id', null) == uid());
+      allow create: if signedIn() && incoming().filed_by == uid() && incoming().status == 'open'
+        && (
+          (incoming().kind == 'owner_vs_tenant' && createsAsOwner() && ownsLease(incoming().against_lease_id)
+            && incoming().building_id == leaseDoc(incoming().against_lease_id).building_id)
+          ||
+          (incoming().kind in ['tenant_vs_tenant', 'against_guard'] && myLiveLease(incoming().filer_lease_id)
+            && incoming().owner_id == ownerOfLease(incoming().filer_lease_id)
+            && incoming().building_id == leaseDoc(incoming().filer_lease_id).building_id)
+        );
+      allow update: if owns() && onlyChanged(['status', 'resolution', 'updated_at'])
+        && incoming().status in ['open', 'reviewing', 'resolved', 'dismissed'];
+      allow delete: if false;
+    }
+
+    match /move_outs/{id} {
+      allow read: if owns() || isTenantOf();
+      allow create: if signedIn() && incoming().tenant_id == uid()
+        && myLiveLease(incoming().lease_id)
+        && incoming().owner_id == ownerOfLease(incoming().lease_id)
+        && incoming().status == 'submitted';
+      allow update: if (owns() && onlyChanged(['status', 'owner_note']) && incoming().status in ['submitted', 'acknowledged'])
+                    || (isTenantOf() && onlyChanged(['status']) && resource.data.status == 'submitted' && incoming().status == 'withdrawn');
+      allow delete: if false;
+    }
+
+    match /inquiries/{id} {
+      allow read: if owns() || isTenantOf();
+      allow create: if signedIn() && incoming().tenant_id == uid()
+        && myLiveLease(incoming().lease_id)
+        && incoming().unit_id == leaseDoc(incoming().lease_id).unit_id
+        && incoming().owner_id == ownerOfLease(incoming().lease_id)
+        && incoming().status == 'sent';
+      allow update: if owns() && onlyChanged(['status', 'owner_reply'])
+        && incoming().status in ['sent', 'discussing', 'accepted', 'declined'];
+      allow delete: if false;
+    }
+
+    /* --------------------------- notifications ------------------------- */
+    match /notifications/{id} {
+      allow read: if signedIn() && resource.data.user_id == uid();
+      allow update: if signedIn() && resource.data.user_id == uid() && onlyChanged(['read_at']);
+      allow create, delete: if false;
+    }
+
+    // Bill and slip counters: functions only
+    match /counters/{id} {
+      allow read, write: if false;
+    }
+  }
+}

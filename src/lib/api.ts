@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { demoApi } from "./api.demo";
-import { liveApi, type Api } from "./api.live";
-import { isConfigured } from "./supabase";
+import { firebaseApi, type Api } from "./api.firebase";
+import { isConfigured } from "./firebase";
 
 let mode: "live" | "demo" = isConfigured ? "live" : "demo";
 export const setMode = (m: "live" | "demo") => { mode = m; };
 export const getMode = () => mode;
 
-/** Single entry point. Routes every call to Supabase or the in-memory demo. */
+/** Single entry point. Routes every call to Firebase or the in-memory demo. */
 export const api: Api = new Proxy({} as Api, {
-  get: (_t, key: keyof Api) => (mode === "demo" ? demoApi : liveApi)[key],
+  get: (_t, key: keyof Api) => (mode === "demo" ? demoApi : firebaseApi)[key],
 });
 
 /** Load data, expose loading/error and a reload function. */

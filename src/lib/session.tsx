@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { api, getMode, setMode } from "./api";
 import { enterDemo } from "./api.demo";
 import type { AppNotification, Profile, Role } from "./types";
-import { isConfigured, supabase } from "./supabase";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth, isConfigured } from "./firebase";
+import { registerPush, unregisterPush } from "./push";
 
 interface Session {
   profile: Profile | null;
@@ -47,16 +49,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [profile]);
 
   useEffect(() => {
-    if (getMode() === "demo") { setReady(true); return; }
-    reloadProfile();
-    if (!isConfigured) return;
-    const { data } = supabase.auth.onAuthStateChange(() => { reloadProfile(); });
-    return () => data.subscription.unsubscribe();
+    if (getMode() === "demo" || !isConfigured) { setReady(true); return; }
+    // Fires once on start-up with the restored session, then on every sign-in or sign-out
+    return onAuthStateChanged(auth, () => { if (getMode() === "live") reloadProfile(); });
   }, [reloadProfile]);
 
   // Unread count + realtime push into a toast
   useEffect(() => {
     if (!profile) return;
+    if (getMode() === "live") registerPush(profile.id).catch(() => {});
     refreshUnread();
     return api.subscribe(profile.id, (n) => {
       setUnread((u) => u + 1);
@@ -72,6 +73,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
+    if (getMode() === "live") await unregisterPush(profile?.id ?? null);
     await api.signOut();
     setProfile(null);
     if (isConfigured) setMode("live");

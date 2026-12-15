@@ -6,3 +6,10 @@ android/app/build
 android/.gradle
 android/local.properties
 *.log
+functions/lib
+functions/node_modules
+.firebase
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+android/app/google-services.json

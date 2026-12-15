@@ -1,6 +1,7 @@
 import { ArrowRight, CarProfile, Megaphone, Receipt, Wrench, Warning } from "@phosphor-icons/react";
 import { Link } from "react-router-dom";
-import { Badge, Empty, ErrorNote, Money, Panel, Row, SectionTitle, StatusBadge, cx } from "../components/ui";
+import { useState } from "react";
+import { Badge, Button, Empty, ErrorNote, Money, Panel, Row, SectionTitle, StatusBadge, cx } from "../components/ui";
 import { api, useData } from "../lib/api";
 import { date, daysUntil, label, month, shortDate } from "../lib/format";
 import { useSession } from "../lib/session";
@@ -19,12 +20,7 @@ export function TenantHome() {
   if (loading || !data) return <HomeSkeleton />;
   const { lease, invoices, payments, utilities, maintenance, complaints } = data;
 
-  if (!lease) {
-    return (
-      <Panel><Empty icon={<Receipt size={20} />} title="No flat linked yet"
-        body={`Ask your homeowner to add you as a tenant using ${profile?.email}. It will appear here automatically.`} /></Panel>
-    );
-  }
+  if (!lease) return <NotLinked email={profile?.email ?? ""} onLinked={reload} />;
 
   const openBill = invoices.filter((i) => i.status !== "paid").sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
   const days = daysUntil(openBill?.due_date);
@@ -126,6 +122,34 @@ export function TenantHome() {
         </div>
       </div>
     </>
+  );
+}
+
+/** Tenant without a lease yet: explain the email match and let them confirm their email. */
+function NotLinked({ email, onLinked }: { email: string; onLinked: () => void }) {
+  const { showToast } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [unverified, setUnverified] = useState(false);
+  async function check() {
+    setBusy(true);
+    try {
+      const r = await api.checkLink();
+      setUnverified(r.needsVerification);
+      if (r.linked) { showToast("Your flat is linked"); onLinked(); }
+      else if (!r.needsVerification) showToast("No lease for this email yet");
+    } catch (e) { showToast((e as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <Panel>
+      <Empty icon={<Receipt size={20} />} title="No flat linked yet"
+        body={`Ask your homeowner to add you as a tenant using ${email}. Confirm your email with the link we sent, then check again.`}
+        action={
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="primary" loading={busy} onClick={check}>Check again</Button>
+            {unverified ? <Button onClick={async () => { await api.resendVerification(); showToast("Verification email sent"); }}>Resend email</Button> : null}
+          </div>
+        } />
+    </Panel>
   );
 }
 
