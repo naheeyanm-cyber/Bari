@@ -149,9 +149,14 @@ export const onMaintenanceCreated = onDocumentCreated("maintenance/{id}", async 
 export const onMaintenanceUpdated = onDocumentUpdated("maintenance/{id}", async (event) => {
   const before = event.data?.before.data();
   const after = event.data?.after.data();
-  if (!before || !after || before.status === after.status) return;
-  if (after.status === "resolved") await event.data!.after.ref.update({ resolved_at: FieldValue.serverTimestamp() });
-  await notify(after.raised_by, "maintenance", `Problem ${label(after.status).toLowerCase()}`,
+  if (!before || !after) return;
+  const statusChanged = before.status !== after.status;
+  const noteChanged = (before.owner_note ?? "") !== (after.owner_note ?? "");
+  // A reply without a status change is still news for the tenant
+  if (!statusChanged && !noteChanged) return;
+  if (statusChanged && after.status === "resolved") await event.data!.after.ref.update({ resolved_at: FieldValue.serverTimestamp() });
+  await notify(after.raised_by, "maintenance",
+    statusChanged ? `Problem ${label(after.status).toLowerCase()}` : "Owner replied about your problem",
     `${after.title}${after.owner_note ? `: ${after.owner_note}` : ""}`, "/requests?tab=problems");
 });
 
@@ -193,8 +198,10 @@ export const onComplaintCreated = onDocumentCreated("complaints/{id}", async (ev
 export const onComplaintUpdated = onDocumentUpdated("complaints/{id}", async (event) => {
   const before = event.data?.before.data();
   const after = event.data?.after.data();
-  if (!before || !after || before.status === after.status || after.filed_by === after.owner_id) return;
-  await notify(after.filed_by, "complaint", `Complaint ${after.status}`,
+  if (!before || !after || after.filed_by === after.owner_id) return;
+  const statusChanged = before.status !== after.status;
+  if (!statusChanged && (before.resolution ?? "") === (after.resolution ?? "")) return;
+  await notify(after.filed_by, "complaint", statusChanged ? `Complaint ${after.status}` : "Owner replied about your complaint",
     `${after.subject}${after.resolution ? `: ${after.resolution}` : ""}`, "/requests?tab=complaints");
 });
 
@@ -214,7 +221,13 @@ export const onMoveOutCreated = onDocumentCreated("move_outs/{id}", async (event
 export const onMoveOutUpdated = onDocumentUpdated("move_outs/{id}", async (event) => {
   const before = event.data?.before.data();
   const after = event.data?.after.data();
-  if (!before || !after || before.status === after.status) return;
+  if (!before || !after) return;
+  if (before.status === after.status) {
+    if ((before.owner_note ?? "") !== (after.owner_note ?? "") && after.owner_note) {
+      await notify(after.tenant_id, "move_out", "Owner replied about your move-out", after.owner_note, "/lease");
+    }
+    return;
+  }
   if (after.status === "withdrawn") {
     const lease = await getData(`leases/${after.lease_id}`);
     if (lease?.status === "notice") await db.doc(`leases/${after.lease_id}`).update({ status: "active", notice_date: null, move_out_date: null });
@@ -238,6 +251,9 @@ export const onInquiryCreated = onDocumentCreated("inquiries/{id}", async (event
 export const onInquiryUpdated = onDocumentUpdated("inquiries/{id}", async (event) => {
   const before = event.data?.before.data();
   const after = event.data?.after.data();
-  if (!before || !after || before.status === after.status) return;
-  await notify(after.tenant_id, "purchase", `Purchase request ${after.status}`, after.owner_reply ?? "", "/lease");
+  if (!before || !after) return;
+  const statusChanged = before.status !== after.status;
+  if (!statusChanged && (before.owner_reply ?? "") === (after.owner_reply ?? "")) return;
+  await notify(after.tenant_id, "purchase", statusChanged ? `Purchase request ${after.status}` : "Owner replied about buying the flat",
+    after.owner_reply ?? "", "/lease");
 });
