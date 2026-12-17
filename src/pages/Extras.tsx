@@ -6,9 +6,11 @@ import { date, firstOfMonth } from "../lib/format";
 import { useSession } from "../lib/session";
 import type { Amenity, AmenityKind } from "../lib/types";
 
-export const amenityIcon: Record<AmenityKind, typeof CarProfile> = {
+const amenityIcons: Record<AmenityKind, typeof CarProfile> = {
   garage: CarProfile, bike_parking: Bicycle, generator: Lightning, rooftop: SunHorizon, storage: Archive, other: Package,
 };
+/** Icon for an extra; falls back safely if the type is missing or unknown. */
+export const amenityIcon = (kind: string | null | undefined) => amenityIcons[kind as AmenityKind] ?? Package;
 
 export function Extras() {
   const { showToast } = useSession();
@@ -51,9 +53,9 @@ export function Extras() {
           <SectionTitle>Yours</SectionTitle>
           <Panel className="divide-y divide-line overflow-hidden">
             {live.map((b) => {
-              const Icon = amenityIcon[b.amenity_kind];
+              const Icon = amenityIcon(b.amenity_kind);
               return (
-                <Row key={b.id} icon={<Icon size={18} />} title={b.amenity_name}
+                <Row key={b.id} icon={<Icon size={18} />} title={b.amenity_name || "Extra"}
                   meta={b.status === "approved" ? `Since ${date(b.start_date)}` : `Requested from ${date(b.start_date)}`}
                   right={<>
                     <span className="text-sm"><Money value={b.monthly_fee} className="font-medium" /><span className="text-muted">/mo</span></span>
@@ -72,7 +74,7 @@ export function Extras() {
       ) : data.amenities.length ? (
         <div className="enter-stagger grid grid-cols-1 gap-3 sm:grid-cols-2">
           {data.amenities.map((a) => {
-            const Icon = amenityIcon[a.kind];
+            const Icon = amenityIcon(a.kind);
             const left = a.capacity - a.taken;
             const mine = live.some((b) => b.amenity_id === a.id);
             return (

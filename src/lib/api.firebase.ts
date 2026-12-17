@@ -286,9 +286,14 @@ export const firebaseApi = {
   },
   async requestBooking(amenity_id: string, lease_id: string, start_date: string, note?: string) {
     const lease = await leaseFor(lease_id);
+    const amenity = await one<Amenity>(`amenities/${amenity_id}`, "Extra not found");
+    // Display fields are saved straight away so the list can show them before
+    // the Cloud Function confirms them a moment later.
     await addDoc(collection(db, "bookings"), {
       amenity_id, lease_id, tenant_id: me().id, owner_id: lease.owner_id, start_date, end_date: null,
-      status: "requested", note: note ?? null, decided_at: null, ...created(),
+      status: "requested", note: note ?? null, decided_at: null,
+      amenity_name: amenity.name, amenity_kind: amenity.kind, monthly_fee: amenity.monthly_fee,
+      tenant_name: lease.tenant_name, unit_label: lease.unit_label, ...created(),
     });
   },
   async setBooking(id: string, status: BookingStatus, note?: string) {

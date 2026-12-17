@@ -50,7 +50,7 @@ export function Properties() {
               <SectionTitle action={<Button size="sm" onClick={() => setSheet("amenity")}><Plus size={14} /> Extra</Button>}>Extras for tenants</SectionTitle>
               <Panel className="divide-y divide-line overflow-hidden">
                 {loading || !data ? <SkeletonList rows={3} /> : data.amenities.length ? data.amenities.map((a) => {
-                  const Icon = amenityIcon[a.kind];
+                  const Icon = amenityIcon(a.kind);
                   return <Row key={a.id} icon={<Icon size={18} />} title={a.name} meta={`${a.taken} of ${a.capacity} booked`} right={<span className="text-sm"><Money value={a.monthly_fee} className="font-medium" /><span className="text-muted">/mo</span></span>} />;
                 }) : <Empty icon={<Door size={20} />} title="No extras" body="Garage slots, bike parking, generator lines or storage tenants can book." />}
               </Panel>

@@ -4,6 +4,7 @@ import {
 import type { ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useSession } from "../lib/session";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { cx } from "./ui";
 
 type Item = { to: string; label: string; icon: typeof House };
@@ -88,7 +89,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </header>
 
       <main className="min-w-0 px-4 pb-28 pt-6 sm:px-6 md:px-10 md:pb-16 md:pt-10">
-        <div className="enter mx-auto max-w-5xl" key={loc.pathname}>{children}</div>
+        <div className="enter mx-auto max-w-5xl" key={loc.pathname}><ErrorBoundary resetKey={loc.pathname}>{children}</ErrorBoundary></div>
       </main>
 
       {/* Mobile bottom tabs */}
